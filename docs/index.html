@@ -1,0 +1,1162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ReArchy 02 · AWS SQS Retry &amp; DynamoDB Idempotency</title>
+  <style>
+    :root {
+      --bg: #ffffff;
+      --dot: #d1d5db;
+      --ink: #16191f;
+      --muted: #545b64;
+      --aws-navy: #232f3e;
+      --aws-border: #64748b;
+      --aws-sqs: #e7157b;
+      --aws-compute: #ed7100;
+      --aws-ddb: #3b48cc;
+      --green: #15803d;
+      --green-bg: #f0fdf4;
+      --red: #dc2626;
+      --red-bg: #fef2f2;
+      --amber: #d97706;
+      --amber-bg: #fff7ed;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background-color: #f8fafc;
+      background-image: radial-gradient(var(--dot) 1.3px, transparent 1.3px);
+      background-size: 24px 24px;
+      color: var(--ink);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      padding: 18px;
+    }
+
+    body.capture-mode {
+      width: 1080px;
+      height: 1920px;
+      padding: 34px 36px 212px 36px;
+      overflow: hidden;
+      align-items: stretch;
+    }
+
+    .app {
+      width: 100%;
+      max-width: 1360px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    body.capture-mode .app {
+      max-width: 1080px;
+      height: 100%;
+      gap: 12px;
+      justify-content: space-between;
+    }
+
+    /* Header Bar */
+    .topbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      background: #ffffff;
+      border: 1.5px solid #cbd5e1;
+      border-radius: 14px;
+      padding: 11px 18px;
+      box-shadow: 0 6px 20px rgba(15, 23, 42, 0.05);
+    }
+    body.capture-mode .topbar { padding: 14px 22px; border-radius: 18px; }
+
+    .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .brand-mark {
+      background: var(--aws-navy);
+      color: #ff9900;
+      font-family: "JetBrains Mono", Consolas, monospace;
+      font-weight: 900;
+      font-size: 14px;
+      padding: 6px 11px;
+      border-radius: 8px;
+      white-space: nowrap;
+    }
+    body.capture-mode .brand-mark { font-size: 24px; padding: 9px 15px; border-radius: 11px; }
+
+    .top-title { font-size: 17px; font-weight: 800; color: var(--ink); white-space: nowrap; }
+    body.capture-mode .top-title { font-size: 28px; }
+
+    .status-chip {
+      font-family: "JetBrains Mono", Consolas, monospace;
+      font-size: 12px;
+      font-weight: 800;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: #eff6ff;
+      color: #1d4ed8;
+      border: 1.5px solid #bfdbfe;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .status-chip.warn { background: var(--amber-bg); color: #b45309; border-color: #fed7aa; }
+    .status-chip.err { background: var(--red-bg); color: var(--red); border-color: #fecaca; }
+    .status-chip.ok { background: var(--green-bg); color: var(--green); border-color: #bbf7d0; }
+    body.capture-mode .status-chip { font-size: 22px; padding: 9px 18px; }
+
+    /* Interactive Controls */
+    .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    body.capture-mode .controls { display: none; }
+    button {
+      cursor: pointer;
+      border: 1.5px solid #cbd5e1;
+      background: #ffffff;
+      color: var(--ink);
+      font-weight: 700;
+      font-size: 13px;
+      padding: 8px 14px;
+      border-radius: 10px;
+      box-shadow: 0 3px 10px rgba(15, 23, 42, 0.04);
+    }
+    button:hover { border-color: var(--aws-ddb); }
+    button.primary { background: var(--aws-navy); color: #ffffff; border-color: var(--aws-navy); }
+    button.shield-on { background: var(--green-bg); color: var(--green); border-color: #86efac; }
+    button.shield-off { background: var(--red-bg); color: var(--red); border-color: #fca5a5; }
+
+    /* Main Pure-White Cloud Diagram Canvas */
+    .canvas-card {
+      background: #ffffff;
+      border: 1.5px solid #cbd5e1;
+      border-radius: 20px;
+      padding: 18px;
+      box-shadow: 0 14px 36px rgba(15, 23, 42, 0.06);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    body.capture-mode .canvas-card {
+      flex: 1;
+      padding: 18px;
+      border-radius: 22px;
+      gap: 12px;
+      justify-content: space-between;
+    }
+
+    .arch-stage {
+      background-color: #ffffff;
+      background-image: radial-gradient(#e5e7eb 1.2px, transparent 1.2px);
+      background-size: 20px 20px;
+      border: 1.5px solid #e2e8f0;
+      border-radius: 16px;
+      padding: 14px;
+      display: flex;
+      align-items: stretch;
+      gap: 8px;
+    }
+    body.capture-mode .arch-stage {
+      flex: 1;
+      flex-direction: column;
+      padding: 16px;
+      gap: 0;
+      border-radius: 18px;
+      justify-content: space-between;
+    }
+
+    /* Progressive Reveal & Active Spotlighting */
+    .svc-card, .pipe, .ddb-zone {
+      transition: opacity 0.25s ease, transform 0.25s ease, filter 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease;
+    }
+    .is-hidden {
+      opacity: 0.14 !important;
+      filter: grayscale(0.85);
+      transform: scale(0.985);
+    }
+    .is-dim {
+      opacity: 0.34 !important;
+      filter: grayscale(0.35);
+      transform: scale(0.985);
+    }
+    .is-focus {
+      opacity: 1 !important;
+      filter: none;
+      transform: scale(1.012);
+      z-index: 3;
+    }
+
+    /* Connector Strips */
+    .pipe { display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+    .pipe-h { width: 44px; }
+    .pipe-v { display: none; width: 100%; height: 54px; }
+    body.capture-mode .pipe-h { display: none; }
+    body.capture-mode .pipe-v { display: flex; }
+    body.capture-mode .pipe-v.tall { height: 68px; }
+    .pipe svg { width: 100%; height: 100%; overflow: visible; }
+
+    /* AWS Cloud Region Grouping Box */
+    .aws-cloud-box {
+      position: relative;
+      flex: 1;
+      border: 1.5px solid var(--aws-border);
+      border-radius: 12px;
+      padding: 36px 14px 14px 14px;
+      background: rgba(255, 255, 255, 0.78);
+      display: flex;
+      align-items: stretch;
+      gap: 8px;
+    }
+    body.capture-mode .aws-cloud-box {
+      flex-direction: column;
+      padding: 48px 18px 16px 18px;
+      gap: 0;
+      justify-content: space-between;
+      border-width: 2px;
+      border-radius: 16px;
+    }
+
+    .aws-cloud-badge {
+      position: absolute;
+      top: 0;
+      left: 0;
+      background: var(--aws-navy);
+      color: #ffffff;
+      font-size: 12px;
+      font-weight: 800;
+      padding: 5px 12px;
+      border-top-left-radius: 10px;
+      border-bottom-right-radius: 8px;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    body.capture-mode .aws-cloud-badge {
+      font-size: 21px;
+      padding: 7px 18px;
+      border-top-left-radius: 13px;
+      border-bottom-right-radius: 10px;
+    }
+    .aws-smile { color: #ff9900; font-weight: 900; }
+
+    /* Service Cards with REAL Official AWS Icons */
+    .svc-card {
+      flex: 1;
+      min-width: 0;
+      background: #ffffff;
+      border: 1.5px solid #cbd5e1;
+      border-radius: 14px;
+      padding: 13px;
+      box-shadow: 0 4px 14px rgba(15, 23, 42, 0.04);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .svc-client { flex: 0 0 225px; background: #f8fafc; justify-content: center; gap: 14px; }
+    body.capture-mode .svc-card {
+      flex: 0 0 auto;
+      padding: 16px 20px;
+      border-radius: 18px;
+      border-width: 2.5px;
+      gap: 12px;
+    }
+    body.capture-mode .svc-client { flex: 0 0 auto; justify-content: space-between; }
+
+    .ddb-zone {
+      position: relative;
+      flex: 1.18;
+      border: 1.5px dashed var(--aws-ddb);
+      border-radius: 14px;
+      padding: 10px;
+      background: #f8faff;
+      display: flex;
+    }
+    .ddb-zone-lbl {
+      position: absolute;
+      top: -10px;
+      left: 14px;
+      background: #ffffff;
+      color: var(--aws-ddb);
+      font-size: 11px;
+      font-weight: 800;
+      padding: 0 7px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    body.capture-mode .ddb-zone { flex: 0 0 auto; width: 100%; padding: 14px 14px 12px 14px; border-width: 2px; border-radius: 18px; }
+    body.capture-mode .ddb-zone .svc-card { width: 100%; }
+    body.capture-mode .ddb-zone-lbl { font-size: 21px; top: -15px; left: 20px; }
+
+    .svc-card.active-blue { border-color: var(--aws-ddb); box-shadow: 0 12px 30px rgba(59, 72, 204, 0.22); }
+    .svc-card.active-pink { border-color: var(--aws-sqs); box-shadow: 0 12px 30px rgba(231, 21, 123, 0.22); }
+    .svc-card.active-amber { border-color: var(--aws-compute); box-shadow: 0 12px 30px rgba(237, 113, 0, 0.24); }
+    .svc-card.active-red { border-color: var(--red); box-shadow: 0 12px 32px rgba(220, 38, 38, 0.26); background: #fffafa; }
+    .svc-card.active-green { border-color: var(--green); box-shadow: 0 12px 30px rgba(21, 128, 61, 0.22); }
+
+    .svc-head { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+    body.capture-mode .svc-head { flex-direction: row; align-items: center; justify-content: space-between; gap: 14px; }
+
+    .svc-id { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    body.capture-mode .svc-id { gap: 18px; }
+
+    /* Official AWS SVG Icon Container — Big, Crisp, High-Visibility */
+    .aws-ico {
+      width: 56px;
+      height: 56px;
+      border-radius: 10px;
+      display: block;
+      flex-shrink: 0;
+      box-shadow: 0 4px 12px rgba(15, 23, 42, 0.12);
+      background: #ffffff;
+    }
+    .aws-ico.client-ico {
+      padding: 6px;
+      border: 1.5px solid #cbd5e1;
+      background: #ffffff;
+    }
+    body.capture-mode .aws-ico {
+      width: 82px;
+      height: 82px;
+      border-radius: 14px;
+      box-shadow: 0 8px 20px rgba(15, 23, 42, 0.14);
+    }
+    body.capture-mode .aws-ico.client-ico { padding: 10px; }
+
+    .svc-meta { min-width: 0; }
+    .svc-role { font-weight: 800; font-size: 14px; color: var(--ink); line-height: 1.15; white-space: nowrap; }
+    .svc-type { font-size: 11.5px; font-weight: 600; color: var(--muted); margin-top: 2px; white-space: nowrap; }
+    body.capture-mode .svc-role { font-size: 29px; }
+    body.capture-mode .svc-type { font-size: 22px; }
+
+    .tag {
+      font-family: "JetBrains Mono", Consolas, monospace;
+      font-size: 11px;
+      font-weight: 800;
+      padding: 4px 9px;
+      border-radius: 7px;
+      background: #f1f5f9;
+      color: var(--muted);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .tag.ok { background: #dcfce7; color: #166534; }
+    .tag.warn { background: #ffedd5; color: #c2410c; }
+    .tag.err { background: #fee2e2; color: #b91c1c; }
+    .tag.blue { background: #dbeafe; color: #1d4ed8; }
+    body.capture-mode .tag { font-size: 22px; padding: 8px 15px; border-radius: 10px; }
+
+    /* Compact Single-Hero Sub-Panels inside Cards */
+    .pay-mock {
+      background: #ffffff;
+      border: 1.5px solid #e2e8f0;
+      border-radius: 10px;
+      padding: 10px 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+    .pay-ord { font-weight: 800; font-size: 13px; color: var(--ink); white-space: nowrap; }
+    .pay-amt { font-family: "JetBrains Mono", Consolas, monospace; font-size: 12px; color: var(--muted); margin-top: 2px; }
+    .pay-btn {
+      font-weight: 800;
+      font-size: 12px;
+      padding: 7px 11px;
+      border-radius: 8px;
+      background: #4f46e5;
+      color: #ffffff;
+      white-space: nowrap;
+    }
+    .pay-btn.done { background: var(--green); }
+    .pay-btn.err { background: var(--red); }
+    body.capture-mode .pay-mock { padding: 12px 18px; border-radius: 13px; }
+    body.capture-mode .pay-ord { font-size: 25px; }
+    body.capture-mode .pay-amt { font-size: 22px; }
+    body.capture-mode .pay-btn { font-size: 23px; padding: 10px 18px; }
+
+    /* SQS Payload + Visibility Dial */
+    .sqs-body { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .msg-pill {
+      flex: 1;
+      min-width: 0;
+      background: #fdf2f8;
+      border: 1.5px solid #f9a8d4;
+      border-radius: 10px;
+      padding: 8px 10px;
+      font-family: "JetBrains Mono", Consolas, monospace;
+      font-size: 11.5px;
+      color: #9d174d;
+    }
+    .msg-pill.empty { background: #f8fafc; border-color: #e2e8f0; color: var(--muted); }
+    .msg-pill .m-id { font-weight: 800; font-size: 12.5px; color: var(--ink); white-space: nowrap; }
+    .msg-pill .m-rh { margin-top: 3px; font-weight: 700; white-space: nowrap; }
+    body.capture-mode .msg-pill { padding: 12px 18px; border-radius: 13px; }
+    body.capture-mode .msg-pill .m-id { font-size: 24px; }
+    body.capture-mode .msg-pill .m-rh { font-size: 22px; }
+
+    .vis-dial { width: 58px; height: 58px; position: relative; flex-shrink: 0; display: flex; align-items: center; justify-content: center; }
+    .vis-dial svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+    .vis-txt { position: absolute; font-family: "JetBrains Mono", Consolas, monospace; font-size: 11.5px; font-weight: 800; color: var(--ink); }
+    body.capture-mode .vis-dial { width: 84px; height: 84px; }
+    body.capture-mode .vis-txt { font-size: 22px; }
+
+    /* Worker Steps Grid */
+    .steps-grid { display: grid; grid-template-columns: 1fr; gap: 7px; }
+    body.capture-mode .steps-grid { grid-template-columns: 1fr 1fr; gap: 14px; }
+    .step-box {
+      padding: 8px 10px;
+      border-radius: 10px;
+      background: #f8fafc;
+      border: 1.5px solid #e2e8f0;
+      font-family: "JetBrains Mono", Consolas, monospace;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 0;
+    }
+    .step-box.ok { background: var(--green-bg); border-color: #86efac; color: #166534; }
+    .step-box.err { background: var(--red-bg); border-color: #fca5a5; color: #991b1b; }
+    .step-box.warn { background: #fffbeb; border-color: #fcd34d; color: #92400e; }
+    .step-fn { font-size: 11px; font-weight: 700; color: var(--muted); white-space: nowrap; }
+    .step-res { font-size: 12px; font-weight: 800; white-space: nowrap; }
+    body.capture-mode .step-box { padding: 12px 16px; border-radius: 13px; gap: 4px; }
+    body.capture-mode .step-fn { font-size: 21px; }
+    body.capture-mode .step-res { font-size: 24px; }
+
+    /* DynamoDB Table */
+    .ddb-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-family: "JetBrains Mono", Consolas, monospace;
+      font-size: 11.5px;
+      background: #ffffff;
+      border: 1.5px solid #cbd5e1;
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .ddb-table th { background: #f1f5f9; color: var(--muted); text-align: left; padding: 6px 8px; font-weight: 800; }
+    .ddb-table td { padding: 8px; border-top: 1px solid #e2e8f0; font-weight: 800; color: var(--ink); white-space: nowrap; }
+    .ddb-row-ok td { background: var(--green-bg); color: #166534; }
+    .ddb-row-err td { background: var(--red-bg); color: #991b1b; }
+    body.capture-mode .ddb-table { font-size: 23px; }
+    body.capture-mode .ddb-table th { padding: 8px 14px; }
+    body.capture-mode .ddb-table td { padding: 11px 14px; }
+
+    /* Desktop-only Trace Ribbon (hidden in Shorts capture to avoid clutter) */
+    .flow-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 14px;
+      border-radius: 12px;
+      background: #f8fafc;
+      border: 1.5px solid #cbd5e1;
+      font-family: "JetBrains Mono", Consolas, monospace;
+      font-size: 12.5px;
+      font-weight: 700;
+    }
+    .flow-bar.amber { border-color: #fdba74; background: #fff7ed; color: #9a3412; }
+    .flow-bar.red { border-color: #fca5a5; background: var(--red-bg); color: #991b1b; }
+    .flow-bar.green { border-color: #86efac; background: var(--green-bg); color: #166534; }
+    body.capture-mode .flow-bar { display: none; }
+
+    /* Contextual Bottom Focus Strip: swaps cleanly between Challenge / Code / KPIs so screen stays uncluttered */
+    .challenge-bar {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 14px 20px;
+      border-radius: 14px;
+      background: #fffbeb;
+      border: 2.5px solid var(--amber);
+      color: #78350f;
+    }
+    .challenge-bar.visible { display: flex; }
+    .ch-q { font-size: 15px; font-weight: 800; line-height: 1.25; }
+    .ch-count {
+      font-family: "JetBrains Mono", Consolas, monospace;
+      font-size: 28px;
+      font-weight: 900;
+      background: var(--aws-navy);
+      color: #ff9900;
+      border-radius: 12px;
+      min-width: 56px;
+      height: 56px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    body.capture-mode .challenge-bar { padding: 18px 24px; border-radius: 18px; }
+    body.capture-mode .ch-q { font-size: 28px; }
+    body.capture-mode .ch-count { font-size: 48px; min-width: 78px; height: 78px; }
+
+    .code-card {
+      background: #0f172a;
+      color: #e2e8f0;
+      border-radius: 12px;
+      padding: 11px 16px;
+      font-family: "JetBrains Mono", Consolas, monospace;
+      font-size: 12.5px;
+      line-height: 1.4;
+      border: 2px solid #334155;
+    }
+    .code-card.ok { border-color: var(--green); }
+    .code-card.err { border-color: var(--red); }
+    body.capture-mode .code-card { font-size: 24px; padding: 18px 22px; border-radius: 18px; display: none; }
+    body.capture-mode .code-card.visible { display: block; }
+
+    .kpi-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+    body.capture-mode .kpi-row { gap: 16px; }
+    .kpi {
+      background: #f8fafc;
+      border: 1.5px solid #e2e8f0;
+      border-radius: 12px;
+      padding: 9px;
+      text-align: center;
+    }
+    .kpi.kpi-alert { background: var(--red-bg); border-color: #fca5a5; }
+    .kpi.kpi-ok { background: var(--green-bg); border-color: #86efac; }
+    body.capture-mode .kpi { padding: 12px; border-radius: 16px; }
+    .kpi-lbl { font-size: 10.5px; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: 0.6px; }
+    .kpi-val { font-family: "JetBrains Mono", Consolas, monospace; font-size: 24px; font-weight: 900; margin-top: 2px; color: var(--ink); }
+    body.capture-mode .kpi-lbl { font-size: 21px; }
+    body.capture-mode .kpi-val { font-size: 42px; }
+
+    /* High-Contrast Caption Safe Bar */
+    .caption-safe {
+      display: none;
+      background: #0f172a;
+      color: #ffffff;
+      border-radius: 20px;
+      padding: 14px 22px;
+      min-height: 138px;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      box-shadow: 0 14px 34px rgba(15, 23, 42, 0.22);
+    }
+    body.capture-mode .caption-safe { display: flex; }
+    .caption-inner { font-size: 58px; line-height: 1.14; font-weight: 900; letter-spacing: -0.3px; }
+
+    .c-green { color: var(--green); }
+    .c-red { color: var(--red); }
+    .c-amber { color: var(--amber); }
+    .cap-green { color: #4ade80; }
+    .cap-red { color: #f87171; }
+    .cap-amber { color: #fbbf24; }
+    .hl-kw { color: #38bdf8; }
+    .hl-str { color: #fbbf24; }
+    .hl-ok { color: #4ade80; }
+    .hl-err { color: #f87171; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="topbar">
+      <div class="brand">
+        <div class="brand-mark">&lt;/&gt; REARCHY</div>
+        <div class="top-title" id="topTitle">AWS SQS + DynamoDB Idempotency</div>
+      </div>
+      <div class="status-chip" id="statusChip">LIVE LAB</div>
+    </div>
+
+    <div class="controls">
+      <button class="primary" id="btnStory">&#9654; Play 42.8s Story</button>
+      <button id="btnStep">&#9889; Simulate Crash &amp; Retry</button>
+      <button class="shield-on" id="btnGuard">&#128737; Condition Guard: ON</button>
+      <button id="btnReset">&#8634; Reset</button>
+    </div>
+
+    <div class="canvas-card">
+      <div class="arch-stage">
+        <!-- 1. Checkout UI -->
+        <div class="svc-card svc-client" id="cardClient">
+          <div class="svc-head">
+            <div class="svc-id">
+              <img class="aws-ico client-ico" src="assets/icons/client.svg" alt="Client" />
+              <div class="svc-meta">
+                <div class="svc-role">Checkout UI</div>
+                <div class="svc-type">Customer App</div>
+              </div>
+            </div>
+            <span class="tag" id="tagClient">IDLE</span>
+          </div>
+          <div class="pay-mock">
+            <div>
+              <div class="pay-ord">Order #1042</div>
+              <div class="pay-amt">$49.99</div>
+            </div>
+            <div class="pay-btn" id="payBtn">Pay Now</div>
+          </div>
+        </div>
+
+        <!-- Pipe 1: Client -> SQS -->
+        <div class="pipe pipe-h" id="pipe1H">
+          <svg viewBox="0 0 58 130">
+            <line x1="2" y1="56" x2="46" y2="56" stroke="#16191f" stroke-width="2.2"/>
+            <polygon points="44,50 56,56 44,62" fill="#16191f"/>
+            <circle cx="27" cy="34" r="11" fill="#16191f"/>
+            <text x="27" y="38" text-anchor="middle" fill="#fff" font-size="11.5" font-weight="800" font-family="Inter,sans-serif">1</text>
+            <text x="28" y="78" text-anchor="middle" fill="#545b64" font-size="10.5" font-weight="700" font-family="JetBrains Mono,Consolas,monospace">Send</text>
+          </svg>
+        </div>
+        <div class="pipe pipe-v" id="pipe1V">
+          <svg viewBox="0 0 920 54">
+            <line id="pv1Line" x1="460" y1="2" x2="460" y2="42" stroke="#16191f" stroke-width="3.4"/>
+            <polygon id="pv1Arrow" points="452,40 468,40 460,51" fill="#16191f"/>
+            <circle id="pv1Badge" cx="422" cy="25" r="14" fill="#16191f"/>
+            <text x="422" y="31" text-anchor="middle" fill="#fff" font-size="16" font-weight="800" font-family="Inter,sans-serif">1</text>
+            <text id="pv1Lbl" x="490" y="32" fill="#16191f" font-size="23" font-weight="800" font-family="JetBrains Mono,Consolas,monospace">Order #1042 &#8594; SQS</text>
+            <circle id="pkt1" cx="460" cy="22" r="9" fill="#e7157b" stroke="#fff" stroke-width="2.5" opacity="0"/>
+          </svg>
+        </div>
+
+        <!-- AWS Cloud Boundary Container -->
+        <div class="aws-cloud-box">
+          <div class="aws-cloud-badge"><span class="aws-smile">aws</span><span>AWS Cloud · Idempotent Queue Pipeline</span></div>
+
+          <!-- 2. Amazon SQS -->
+          <div class="svc-card" id="cardSqs">
+            <div class="svc-head">
+              <div class="svc-id">
+                <img class="aws-ico" src="assets/icons/sqs.svg" alt="Amazon SQS" />
+                <div class="svc-meta">
+                  <div class="svc-role">Orders Queue</div>
+                  <div class="svc-type">Amazon SQS</div>
+                </div>
+              </div>
+              <span class="tag" id="tagSqs">EMPTY</span>
+            </div>
+            <div class="sqs-body">
+              <div class="msg-pill empty" id="sqsMsgBox">
+                <div class="m-id" id="sqsId">Queue Empty</div>
+                <div class="m-rh" id="sqsRh">Receipt: &mdash;</div>
+              </div>
+              <div class="vis-dial">
+                <svg viewBox="0 0 36 36">
+                  <circle cx="18" cy="18" r="15" fill="none" stroke="#e2e8f0" stroke-width="3.5" />
+                  <circle id="visArc" cx="18" cy="18" r="15" fill="none" stroke="#e7157b" stroke-width="3.5" stroke-dasharray="94.2" stroke-dashoffset="94.2" stroke-linecap="round" />
+                </svg>
+                <div class="vis-txt" id="visTxt">0s</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Pipe 2/5: SQS <-> Worker -->
+          <div class="pipe pipe-h" id="pipe2H">
+            <svg viewBox="0 0 58 130">
+              <line x1="2" y1="44" x2="46" y2="44" stroke="#16191f" stroke-width="2.2" stroke-dasharray="4 3"/>
+              <polygon points="44,38 56,44 44,50" fill="#16191f"/>
+              <circle cx="27" cy="24" r="11" fill="#16191f"/>
+              <text x="27" y="28" text-anchor="middle" fill="#fff" font-size="11.5" font-weight="800" font-family="Inter,sans-serif">2</text>
+              <line x1="56" y1="88" x2="12" y2="88" stroke="#15803d" stroke-width="2.2"/>
+              <polygon points="14,82 2,88 14,94" fill="#15803d"/>
+              <circle cx="31" cy="108" r="11" fill="#15803d"/>
+              <text x="31" y="112" text-anchor="middle" fill="#fff" font-size="11.5" font-weight="800" font-family="Inter,sans-serif">5</text>
+            </svg>
+          </div>
+          <div class="pipe pipe-v tall" id="pipe2V">
+            <svg viewBox="0 0 920 68">
+              <!-- Down Path 2: Deliver / Retry -->
+              <line id="pv2Line" x1="312" y1="2" x2="312" y2="54" stroke="#16191f" stroke-width="3.4" stroke-dasharray="6 4"/>
+              <polygon id="pv2Arrow" points="304,52 320,52 312,64" fill="#16191f"/>
+              <circle id="pv2Badge" cx="274" cy="33" r="14" fill="#16191f"/>
+              <text x="274" y="39" text-anchor="middle" fill="#fff" font-size="16" font-weight="800" font-family="Inter,sans-serif">2</text>
+              <text id="pv2Lbl" x="250" y="40" text-anchor="end" fill="#16191f" font-size="22" font-weight="800" font-family="JetBrains Mono,Consolas,monospace">Deliver rh-A</text>
+              <circle id="pkt2" cx="312" cy="28" r="10" fill="#ed7100" stroke="#fff" stroke-width="2.5" opacity="0"/>
+              <!-- Up Path 5: DeleteMessage -->
+              <line id="pv5Line" x1="600" y1="64" x2="600" y2="12" stroke="#94a3b8" stroke-width="3.4"/>
+              <polygon id="pv5Arrow" points="592,14 608,14 600,3" fill="#94a3b8"/>
+              <circle id="pv5Badge" cx="562" cy="33" r="14" fill="#94a3b8"/>
+              <text x="562" y="39" text-anchor="middle" fill="#fff" font-size="16" font-weight="800" font-family="Inter,sans-serif">5</text>
+              <text id="pv5Lbl" x="626" y="40" fill="#545b64" font-size="22" font-weight="800" font-family="JetBrains Mono,Consolas,monospace">delete_message()</text>
+              <text id="pv5X" x="600" y="43" text-anchor="middle" fill="#dc2626" font-size="30" font-weight="900" opacity="0">&#10005;</text>
+              <circle id="pkt5" cx="600" cy="34" r="10" fill="#15803d" stroke="#fff" stroke-width="2.5" opacity="0"/>
+            </svg>
+          </div>
+
+          <!-- 3. AWS Lambda / Python Worker -->
+          <div class="svc-card" id="cardWorker">
+            <div class="svc-head">
+              <div class="svc-id">
+                <img class="aws-ico" src="assets/icons/lambda.svg" alt="AWS Lambda Consumer" />
+                <div class="svc-meta">
+                  <div class="svc-role">Order Consumer</div>
+                  <div class="svc-type">AWS Lambda · Python</div>
+                </div>
+              </div>
+              <span class="tag" id="tagWorker">READY</span>
+            </div>
+            <div class="steps-grid">
+              <div class="step-box" id="stepPut">
+                <span class="step-fn">1. orders.put_item()</span>
+                <span class="step-res" id="stepPutVal">&mdash;</span>
+              </div>
+              <div class="step-box" id="stepDel">
+                <span class="step-fn">2. sqs.delete_message()</span>
+                <span class="step-res" id="stepDelVal">&mdash;</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Pipe 3/4: Worker <-> DynamoDB -->
+          <div class="pipe pipe-h" id="pipe3H">
+            <svg viewBox="0 0 58 130">
+              <line x1="2" y1="44" x2="46" y2="44" stroke="#16191f" stroke-width="2.2"/>
+              <polygon points="44,38 56,44 44,50" fill="#16191f"/>
+              <circle cx="27" cy="24" r="11" fill="#16191f"/>
+              <text x="27" y="28" text-anchor="middle" fill="#fff" font-size="11.5" font-weight="800" font-family="Inter,sans-serif">3</text>
+              <line x1="56" y1="88" x2="12" y2="88" stroke="#3b48cc" stroke-width="2.2" stroke-dasharray="4 3"/>
+              <polygon points="14,82 2,88 14,94" fill="#3b48cc"/>
+              <circle cx="31" cy="108" r="11" fill="#3b48cc"/>
+              <text x="31" y="112" text-anchor="middle" fill="#fff" font-size="11.5" font-weight="800" font-family="Inter,sans-serif">4</text>
+            </svg>
+          </div>
+          <div class="pipe pipe-v tall" id="pipe3V">
+            <svg viewBox="0 0 920 68">
+              <!-- Down Path 3: PutItem -->
+              <line id="pv3Line" x1="330" y1="2" x2="330" y2="54" stroke="#16191f" stroke-width="3.4"/>
+              <polygon id="pv3Arrow" points="322,52 338,52 330,64" fill="#16191f"/>
+              <circle id="pv3Badge" cx="292" cy="33" r="14" fill="#16191f"/>
+              <text x="292" y="39" text-anchor="middle" fill="#fff" font-size="16" font-weight="800" font-family="Inter,sans-serif">3</text>
+              <text id="pv3Lbl" x="268" y="40" text-anchor="end" fill="#16191f" font-size="22" font-weight="800" font-family="JetBrains Mono,Consolas,monospace">PutItem pk="1042"</text>
+              <circle id="pkt3" cx="330" cy="28" r="10" fill="#3b48cc" stroke="#fff" stroke-width="2.5" opacity="0"/>
+              <!-- Up Path 4: Guard Decision -->
+              <line id="pv4Line" x1="590" y1="64" x2="590" y2="12" stroke="#3b48cc" stroke-width="3.4" stroke-dasharray="5 4"/>
+              <polygon id="pv4Arrow" points="582,14 598,14 590,3" fill="#3b48cc"/>
+              <circle id="pv4Badge" cx="552" cy="33" r="14" fill="#3b48cc"/>
+              <text x="552" y="39" text-anchor="middle" fill="#fff" font-size="16" font-weight="800" font-family="Inter,sans-serif">4</text>
+              <text id="pv4Lbl" x="616" y="40" fill="#3b48cc" font-size="22" font-weight="800" font-family="JetBrains Mono,Consolas,monospace">200 OK / Guard</text>
+              <circle id="pkt4" cx="590" cy="34" r="10" fill="#15803d" stroke="#fff" stroke-width="2.5" opacity="0"/>
+            </svg>
+          </div>
+
+          <!-- 4. Amazon DynamoDB inside Dashed Boundary -->
+          <div class="ddb-zone" id="ddbZone">
+            <div class="ddb-zone-lbl">Idempotency Store</div>
+            <div class="svc-card" id="cardDdb">
+              <div class="svc-head">
+                <div class="svc-id">
+                  <img class="aws-ico" src="assets/icons/dynamodb.svg" alt="Amazon DynamoDB" />
+                  <div class="svc-meta">
+                    <div class="svc-role">ReArchyOrders</div>
+                    <div class="svc-type">Amazon DynamoDB</div>
+                  </div>
+                </div>
+                <span class="tag ok" id="tagDdb">GUARD ON</span>
+              </div>
+              <table class="ddb-table">
+                <thead><tr><th>pk</th><th>attempt</th><th>status</th></tr></thead>
+                <tbody>
+                  <tr id="ddbRow">
+                    <td id="ddbPk">&mdash;</td>
+                    <td id="ddbAtt">&mdash;</td>
+                    <td id="ddbState">Empty</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="flow-bar" id="flowBar">
+        <span id="flowText">Ready &middot; Click "Simulate Crash &amp; Retry"</span>
+        <span id="flowClock">0.0s</span>
+      </div>
+
+      <div class="challenge-bar" id="challengeBar">
+        <div class="ch-q">Same MessageId, new ReceiptHandle. Does DynamoDB block Attempt 2?</div>
+        <div class="ch-count" id="chNum">?</div>
+      </div>
+
+      <div class="code-card ok" id="codeCard">
+        <span class="hl-kw">orders_table.put_item</span>(Item={<span class="hl-str">"pk"</span>: <span class="hl-str">"1042"</span>, <span class="hl-str">"attempt"</span>: attempt}, <span class="hl-ok">ConditionExpression="attribute_not_exists(pk)"</span>)
+      </div>
+
+      <div class="kpi-row">
+        <div class="kpi" id="kpiBoxDeliv">
+          <div class="kpi-lbl">SQS Deliveries</div>
+          <div class="kpi-val c-amber" id="kpiDeliv">0</div>
+        </div>
+        <div class="kpi" id="kpiBoxWrites">
+          <div class="kpi-lbl">DB Writes</div>
+          <div class="kpi-val c-green" id="kpiWrites">0</div>
+        </div>
+        <div class="kpi" id="kpiBoxCharges">
+          <div class="kpi-lbl">Charges Fired</div>
+          <div class="kpi-val c-green" id="kpiCharges">0</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="caption-safe">
+      <div class="caption-inner" id="captionInner">PAID ONCE.<br><span class="cap-red">WORKER CRASHED!</span></div>
+    </div>
+  </div>
+
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    const captureMode = params.get("mode") === "capture";
+    if (captureMode) document.body.classList.add("capture-mode");
+
+    const el = (id) => document.getElementById(id);
+    let guardEnabled = true;
+    let timer = null;
+
+    function setVis(nodeId, state) {
+      const node = el(nodeId);
+      if (!node) return;
+      node.classList.remove("is-hidden", "is-dim", "is-focus");
+      if (!captureMode) return;
+      if (state === "hidden") node.classList.add("is-hidden");
+      else if (state === "dim") node.classList.add("is-dim");
+      else if (state === "focus") node.classList.add("is-focus");
+    }
+
+    function setPacket(id, x, y, show, color) {
+      const n = el(id);
+      if (!n) return;
+      n.setAttribute("opacity", show ? "1" : "0");
+      if (x !== undefined) n.setAttribute("cx", String(x));
+      if (y !== undefined) n.setAttribute("cy", String(y));
+      if (color) n.setAttribute("fill", color);
+    }
+
+    function setPipeState(prefix, color, label) {
+      const line = el(prefix + "Line");
+      const arrow = el(prefix + "Arrow");
+      const badge = el(prefix + "Badge");
+      const lbl = el(prefix + "Lbl");
+      if (line) line.setAttribute("stroke", color);
+      if (arrow) arrow.setAttribute("fill", color);
+      if (badge) badge.setAttribute("fill", color);
+      if (lbl && label !== undefined) {
+        lbl.textContent = label;
+        lbl.setAttribute("fill", color === "#94a3b8" ? "#545b64" : color);
+      }
+    }
+
+    function applyState(s) {
+      ["cardClient", "cardSqs", "cardWorker", "cardDdb"].forEach((id) => {
+        el(id).classList.remove("active-blue", "active-pink", "active-amber", "active-red", "active-green");
+      });
+      Object.entries(s.hi || {}).forEach(([k, v]) => { if (v) el(k).classList.add(v); });
+
+      const vis = s.vis || {};
+      setVis("cardClient", vis.client || "focus");
+      setVis("pipe1V", vis.p1 || vis.client || "dim");
+      setVis("cardSqs", vis.sqs || "focus");
+      setVis("pipe2V", vis.p2 || vis.sqs || "dim");
+      setVis("cardWorker", vis.worker || "focus");
+      setVis("pipe3V", vis.p3 || vis.worker || "dim");
+      setVis("ddbZone", vis.ddb || "focus");
+
+      el("topTitle").textContent = s.title;
+      el("statusChip").textContent = s.chip;
+      el("statusChip").className = "status-chip " + (s.chipCls || "");
+
+      el("tagClient").textContent = s.tagClient;
+      el("tagClient").className = "tag " + (s.tagClientCls || "");
+      el("payBtn").textContent = s.payBtn;
+      el("payBtn").className = "pay-btn " + (s.payCls || "");
+
+      el("tagSqs").textContent = s.tagSqs;
+      el("tagSqs").className = "tag " + (s.tagSqsCls || "");
+      el("sqsMsgBox").className = "msg-pill " + (s.sqsEmpty ? "empty" : "");
+      el("sqsId").textContent = s.sqsId;
+      el("sqsRh").textContent = s.sqsRh;
+
+      const offset = 94.2 * (1 - Math.max(0, Math.min(1, s.visPct / 100)));
+      el("visArc").style.strokeDashoffset = offset.toFixed(1);
+      el("visTxt").textContent = s.visTxt;
+
+      el("tagWorker").textContent = s.tagWorker;
+      el("tagWorker").className = "tag " + (s.tagWorkerCls || "");
+      el("stepPut").className = "step-box " + (s.putCls || "");
+      el("stepPutVal").textContent = s.putVal;
+      el("stepDel").className = "step-box " + (s.delCls || "");
+      el("stepDelVal").textContent = s.delVal;
+
+      el("tagDdb").textContent = s.guard ? "GUARD ON" : "GUARD OFF";
+      el("tagDdb").className = "tag " + (s.guard ? "ok" : "err");
+      el("ddbRow").className = s.ddbRowCls || "";
+      el("ddbPk").textContent = s.ddbPk;
+      el("ddbAtt").textContent = s.ddbAtt;
+      el("ddbState").textContent = s.ddbState;
+
+      el("pv1Lbl").textContent = s.p1Lbl || "Order #1042 -> SQS";
+      setPipeState("pv1", s.p1Col || "#16191f", s.p1Lbl || "Order #1042 -> SQS");
+      setPacket("pkt1", 460, s.p1Y ?? 22, Boolean(s.p1Show), s.p1Col || "#e7157b");
+
+      setPipeState("pv2", s.p2Col || "#16191f", s.p2Lbl || "Deliver rh-A");
+      setPacket("pkt2", 312, s.p2Y ?? 28, Boolean(s.p2Show), s.p2Col || "#ed7100");
+
+      setPipeState("pv5", s.p5Col || "#94a3b8", s.p5Lbl || "delete_message()");
+      el("pv5X").setAttribute("opacity", s.p5Broken ? String(s.p5XOp ?? 1) : "0");
+      setPacket("pkt5", 600, s.p5Y ?? 34, Boolean(s.p5Show), s.p5Col || "#15803d");
+
+      setPipeState("pv3", s.p3Col || "#16191f", s.p3Lbl || 'PutItem pk="1042"');
+      setPacket("pkt3", 330, s.p3Y ?? 28, Boolean(s.p3Show), s.p3Col || "#3b48cc");
+
+      setPipeState("pv4", s.p4Col || "#3b48cc", s.p4Lbl || "200 OK / Guard");
+      setPacket("pkt4", 590, s.p4Y ?? 34, Boolean(s.p4Show), s.p4Col || "#15803d");
+
+      el("flowBar").className = "flow-bar " + (s.flowCls || "");
+      el("flowText").textContent = s.flowText;
+      el("flowClock").textContent = `${s.t.toFixed(1)}s`;
+
+      const ch = el("challengeBar");
+      if (s.chCount) { ch.classList.add("visible"); el("chNum").textContent = s.chCount; }
+      else ch.classList.remove("visible");
+
+      const codeEl = el("codeCard");
+      codeEl.className = "code-card " + (s.guard ? "ok" : "err") + (s.showCode ? " visible" : "");
+      codeEl.innerHTML = s.guard
+        ? '<span class="hl-kw">orders_table.put_item</span>(Item={<span class="hl-str">"pk"</span>: <span class="hl-str">"1042"</span>, <span class="hl-str">"attempt"</span>: attempt}, <span class="hl-ok">ConditionExpression="attribute_not_exists(pk)"</span>)'
+        : '<span class="hl-kw">orders_table.put_item</span>(Item={<span class="hl-str">"pk"</span>: <span class="hl-str">"1042"</span>, <span class="hl-str">"attempt"</span>: attempt}) <span class="hl-err"># NO ConditionExpression (overwrites!)</span>';
+
+      el("kpiDeliv").textContent = String(s.deliv);
+      el("kpiWrites").textContent = String(s.writes);
+      el("kpiWrites").className = "kpi-val " + (s.writes > 1 ? "c-red" : "c-green");
+      el("kpiCharges").textContent = String(s.charges);
+      el("kpiCharges").className = "kpi-val " + (s.charges > 1 ? "c-red" : "c-green");
+      el("kpiBoxWrites").className = "kpi " + (s.writes > 1 ? "kpi-alert" : (s.kpiGreen ? "kpi-ok" : ""));
+      el("kpiBoxCharges").className = "kpi " + (s.charges > 1 ? "kpi-alert" : (s.kpiGreen ? "kpi-ok" : ""));
+
+      el("captionInner").innerHTML = s.caption || "";
+    }
+
+    function storyStateAt(t) {
+      if (t < 3.35) {
+        const sqsOn = t >= 0.7;
+        const wkOn = t >= 1.25;
+        const saved = t >= 1.85;
+        const crash = t >= 2.55;
+        const pIn = Math.min(1, t / 0.85);
+        const p2 = Math.max(0, Math.min(1, (t - 0.9) / 0.8));
+        return {
+          t, guard: true,
+          vis: {
+            client: crash ? "dim" : (t < 1.1 ? "focus" : "dim"),
+            p1: t < 1.2 ? "focus" : "dim",
+            sqs: sqsOn ? (t < 1.8 && !crash ? "focus" : "dim") : "hidden",
+            p2: wkOn ? (crash ? "focus" : "dim") : "hidden",
+            worker: wkOn ? "focus" : "hidden",
+            p3: saved ? (crash ? "dim" : "focus") : "hidden",
+            ddb: saved ? (crash ? "dim" : "focus") : "hidden"
+          },
+          hi: {
+            cardClient: t < 1.1 ? "active-blue" : "",
+            cardSqs: sqsOn && !crash ? "active-pink" : "",
+            cardWorker: crash ? "active-red" : (wkOn ? "active-amber" : ""),
+            cardDdb: saved && !crash ? "active-green" : ""
+          },
+          title: "AWS SQS + DynamoDB Idempotency", chip: crash ? "CRASHED!" : "ATTEMPT 1", chipCls: crash ? "err" : "",
+          tagClient: "PAID 1x", tagClientCls: "ok", payBtn: "Paid ✓", payCls: "done",
+          tagSqs: sqsOn ? (saved ? "IN FLIGHT" : "ENQUEUED") : "EMPTY", tagSqsCls: sqsOn ? "warn" : "",
+          sqsId: sqsOn ? "ID: msg-8f3a" : "Queue Empty", sqsRh: saved ? "Receipt: rh-A" : "Receipt: pending",
+          visPct: saved ? 65 : 100, visTxt: saved ? "39s" : "60s",
+          tagWorker: crash ? "CRASHED" : (wkOn ? "RUNNING" : "IDLE"), tagWorkerCls: crash ? "err" : (wkOn ? "blue" : ""),
+          putCls: saved ? "ok" : "", putVal: saved ? "200 OK (#1)" : "Waiting...",
+          delCls: crash ? "err" : "", delVal: crash ? "CRASHED ✕" : "Pending",
+          ddbRowCls: saved ? "ddb-row-ok" : "", ddbPk: saved ? '"1042"' : "—", ddbAtt: saved ? "1" : "—", ddbState: saved ? "Saved ✓" : "Empty",
+          p1Show: t < 1.15, p1Y: 6 + pIn * 38, p1Col: "#e7157b", p1Lbl: "Order #1042 -> SQS",
+          p2Show: t >= 0.9 && t < 1.8, p2Y: 8 + p2 * 48, p2Col: "#ed7100", p2Lbl: "Deliver rh-A",
+          p5Col: crash ? "#dc2626" : "#94a3b8", p5Broken: crash, p5XOp: crash ? (0.45 + 0.55 * Math.abs(Math.sin((t - 2.6) * 8))) : 0, p5Lbl: crash ? "CRASH on delete!" : "delete_message()",
+          p5Show: false,
+          p3Col: saved ? "#15803d" : "#16191f", p3Show: t >= 1.4 && t < 2.05, p3Y: 8 + Math.min(1, Math.max(0, (t - 1.4) / 0.55)) * 48,
+          p4Col: saved ? "#15803d" : "#3b48cc", p4Lbl: saved ? "200 OK (#1)" : "200 OK / Guard",
+          flowCls: crash ? "red" : "", flowText: crash ? "Worker crashed BEFORE sqs.delete_message(rh-A)!" : "Checkout -> SQS -> Worker -> DynamoDB PutItem",
+          deliv: saved ? 1 : 0, writes: saved ? 1 : 0, charges: saved ? 1 : 0,
+          caption: t < 1.6 ? 'YOU HIT<br><span class="cap-green">PAY ONCE...</span>' : 'PAID ONCE.<br><span class="cap-red">WORKER CRASHED!</span>'
+        };
+      }
+      if (t < 9.10) {
+        const p = (t - 3.35) / 5.75;
+        const redeliv = p >= 0.45;
+        const pct = p < 0.45 ? Math.round((1 - p / 0.45) * 65) : 90;
+        const move2 = redeliv ? Math.min(1, (p - 0.45) / 0.5) : 0;
+        return {
+          t, guard: true,
+          vis: { client: "dim", p1: "dim", sqs: "focus", p2: "focus", worker: "focus", p3: "dim", ddb: "dim" },
+          hi: { cardSqs: "active-pink", cardWorker: redeliv ? "active-amber" : "active-red" },
+          title: "SQS Standard Re-Delivery", chip: redeliv ? "RETRY #2" : "TIMEOUT 0s", chipCls: "warn",
+          tagClient: "PAID 1x", tagClientCls: "ok", payBtn: "Paid ✓", payCls: "done",
+          tagSqs: redeliv ? "DELIVERY #2" : "RE-QUEUED", tagSqsCls: "warn",
+          sqsId: "ID: msg-8f3a (SAME)", sqsRh: redeliv ? "Receipt: rh-B (NEW)" : "rh-A expired!",
+          visPct: pct, visTxt: p < 0.45 ? `${Math.round(pct * 0.6)}s` : "54s",
+          tagWorker: redeliv ? "ATTEMPT 2" : "MISSED DEL", tagWorkerCls: "warn",
+          putCls: redeliv ? "warn" : "ok", putVal: redeliv ? "Retry Pending" : "Attempt #1 OK", delCls: "err", delVal: "Never Called",
+          ddbRowCls: "ddb-row-ok", ddbPk: '"1042"', ddbAtt: "1", ddbState: "Saved ✓",
+          p2Col: "#d97706", p2Lbl: redeliv ? "RETRY rh-B (NEW)" : "Timeout Re-queue",
+          p2Show: redeliv, p2Y: 8 + move2 * 48,
+          p5Col: "#dc2626", p5Broken: true, p5Lbl: "rh-A not deleted",
+          p3Col: "#94a3b8", p4Col: "#15803d", p4Lbl: "Row #1 Stored",
+          flowCls: "amber", flowText: redeliv ? "SQS re-delivered msg-8f3a with NEW ReceiptHandle rh-B" : "Visibility hit 0s -> SQS puts msg-8f3a back in queue",
+          deliv: redeliv ? 2 : 1, writes: 1, charges: 1,
+          caption: 'SQS <span class="cap-amber">RE-DELIVERS</span><br>SAME ORDER'
+        };
+      }
+      if (t < 16.40) {
+        let count = "?";
+        if (t >= 15.60) count = "1"; else if (t >= 14.80) count = "2"; else if (t >= 14.00) count = "3";
+        const pulse = ((t - 9.10) % 1.4) / 1.4;
+        return {
+          t, guard: true,
+          vis: { client: "dim", p1: "dim", sqs: "dim", p2: "dim", worker: "focus", p3: "focus", ddb: "focus" },
+          hi: { cardWorker: "active-amber", cardDdb: "active-blue" },
+          title: "Your Prediction?", chip: "YOUR GUESS?", chipCls: "warn",
+          tagClient: "PAID 1x", tagClientCls: "ok", payBtn: "Paid ✓", payCls: "done",
+          tagSqs: "COUNT: 2", tagSqsCls: "warn",
+          sqsId: "ID: msg-8f3a (SAME)", sqsRh: "Receipt: rh-B (NEW)",
+          visPct: 55, visTxt: "33s",
+          tagWorker: "ATTEMPT 2", tagWorkerCls: "warn",
+          putCls: "warn", putVal: "Calling PutItem", delCls: "", delVal: "Waiting",
+          ddbRowCls: "ddb-row-ok", ddbPk: '"1042"', ddbAtt: "1", ddbState: "Saved ✓",
+          p2Col: "#d97706", p2Lbl: "Attempt #2 (rh-B)",
+          p3Col: "#d97706", p3Lbl: 'PutItem pk="1042"?', p3Show: true, p3Y: 8 + pulse * 48,
+          p4Col: "#d97706", p4Lbl: "Blocked or Charged?",
+          flowCls: "amber", flowText: "Attempt 2 about to write pk='1042' to DynamoDB...",
+          chCount: count,
+          deliv: 2, writes: 1, charges: 1,
+          caption: 'SAME ID, NEW HANDLE<br><span class="cap-amber">BLOCKED?</span>'
+        };
+      }
+      if (t < 22.05) {
+        const hit = t >= 18.45;
+        const p3 = Math.min(1, (t - 16.40) / 1.8);
+        const p4 = hit ? Math.min(1, (t - 18.45) / 1.4) : 0;
+        return {
+          t, guard: false, showCode: true,
+          vis: { client: hit ? "focus" : "dim", p1: "dim", sqs: "dim", p2: "dim", worker: "focus", p3: "focus", ddb: "focus" },
+          hi: { cardWorker: "active-red", cardDdb: "active-red", cardClient: hit ? "active-red" : "" },
+          title: "Without Condition Guard", chip: hit ? "CHARGED 2x!" : "GUARD OFF", chipCls: "err",
+          tagClient: hit ? "CHARGED 2x" : "PAID 1x", tagClientCls: hit ? "err" : "ok", payBtn: hit ? "Charged 2x!" : "Paid ✓", payCls: hit ? "err" : "done",
+          tagSqs: "COUNT: 2", tagSqsCls: "warn",
+          sqsId: "ID: msg-8f3a", sqsRh: "Receipt: rh-B",
+          visPct: 40, visTxt: "24s",
+          tagWorker: hit ? "CHARGE #2!" : "PLAIN PUT", tagWorkerCls: "err",
+          putCls: "err", putVal: hit ? "200 OK (DUP!)" : "Plain PutItem", delCls: "", delVal: hit ? "After Overwrite" : "Waiting",
+          ddbRowCls: hit ? "ddb-row-err" : "ddb-row-ok", ddbPk: '"1042"', ddbAtt: hit ? "2 (DUP!)" : "1", ddbState: hit ? "Overwritten ✕" : "Saved ✓",
+          p2Col: "#dc2626", p2Lbl: "Attempt #2 (rh-B)",
+          p3Col: "#dc2626", p3Lbl: "Plain Put (NO GUARD)", p3Show: !hit, p3Y: 8 + p3 * 48,
+          p4Col: "#dc2626", p4Lbl: hit ? "200 OK -> Overwrote!" : "No Condition Check", p4Show: hit && p4 < 0.98, p4Y: 56 - p4 * 46,
+          flowCls: "red", flowText: hit ? "Plain PutItem returned 200 OK -> Worker charged customer twice!" : "Guard disabled -> sending plain PutItem...",
+          deliv: 2, writes: hit ? 2 : 1, charges: hit ? 2 : 1,
+          caption: 'PLAIN PUT =<br><span class="cap-red">DOUBLE CHARGE</span>'
+        };
+      }
+      if (t < 31.75) {
+        const blk = t >= 25.45;
+        const p3 = Math.min(1, (t - 22.05) / 2.2);
+        const p4 = blk ? Math.min(1, (t - 25.45) / 2.0) : 0;
+        return {
+          t, guard: true, showCode: true, kpiGreen: blk,
+          vis: { client: "dim", p1: "dim", sqs: "dim", p2: "dim", worker: "focus", p3: "focus", ddb: "focus" },
+          hi: { cardDdb: "active-green", cardWorker: blk ? "active-blue" : "active-amber" },
+          title: "With DynamoDB Condition Guard", chip: blk ? "BLOCKED!" : "SHIELD UP", chipCls: "ok",
+          tagClient: "1 ORDER SAFE", tagClientCls: "ok", payBtn: "Paid ✓ (1x)", payCls: "done",
+          tagSqs: "COUNT: 2", tagSqsCls: "warn",
+          sqsId: "ID: msg-8f3a", sqsRh: "Receipt: rh-B",
+          visPct: 28, visTxt: "17s",
+          tagWorker: blk ? "CAUGHT ERR" : "TRYING #2", tagWorkerCls: blk ? "ok" : "warn",
+          putCls: blk ? "ok" : "warn", putVal: blk ? "BLOCKED ✓" : "Evaluating pk...", delCls: "", delVal: blk ? "Ready (rh-B)" : "Waiting",
+          ddbRowCls: "ddb-row-ok", ddbPk: '"1042"', ddbAtt: "1 (SAFE)", ddbState: blk ? "Blocked #2 ✓" : "Shielded ✓",
+          p2Col: "#3b48cc", p2Lbl: "Attempt #2 (rh-B)",
+          p3Col: "#15803d", p3Lbl: "attribute_not_exists", p3Show: !blk, p3Y: 8 + p3 * 48,
+          p4Col: "#15803d", p4Lbl: blk ? "400 CheckFailed!" : "Evaluating Guard", p4Show: blk && p4 < 0.98, p4Y: 56 - p4 * 46,
+          flowCls: "green", flowText: blk ? "ConditionalCheckFailedException -> Attempt 1 untouched!" : "Checking attribute_not_exists(pk) on Attempt 2...",
+          deliv: 2, writes: 1, charges: 1,
+          caption: '<span class="cap-green">attribute_not_exists(pk)</span><br>BLOCKS #2'
+        };
+      }
+      if (t < 37.80) {
+        const drained = t >= 35.10;
+        const p5 = Math.min(1, (t - 31.75) / 4.0);
+        return {
+          t, guard: true, kpiGreen: true,
+          vis: { client: "dim", p1: "dim", sqs: "focus", p2: "focus", worker: "focus", p3: "dim", ddb: "dim" },
+          hi: { cardSqs: "active-green", cardWorker: "active-green" },
+          title: "Cleanup & Queue Drain", chip: drained ? "DRAINED" : "DELETING rh-B", chipCls: "ok",
+          tagClient: "1 CHARGE ONLY", tagClientCls: "ok", payBtn: "Paid ✓ (1x)", payCls: "done",
+          tagSqs: drained ? "DRAINED" : "DELETING", tagSqsCls: "ok",
+          sqsEmpty: drained, sqsId: drained ? "Queue Empty" : "ID: msg-8f3a", sqsRh: drained ? "Deleted rh-B ✓" : "Deleting rh-B...",
+          visPct: 0, visTxt: "0s",
+          tagWorker: "CLEAN", tagWorkerCls: "ok",
+          putCls: "ok", putVal: "Attempt #1 Kept", delCls: "ok", delVal: drained ? "Deleted rh-B ✓" : "Deleting...",
+          ddbRowCls: "ddb-row-ok", ddbPk: '"1042"', ddbAtt: "1 (SAFE)", ddbState: "1 Row Verified ✓",
+          p2Col: "#94a3b8", p2Lbl: "Queue Drained",
+          p5Col: "#15803d", p5Lbl: drained ? "rh-B Deleted ✓" : "delete_message(rh-B)", p5Show: t < 36.2, p5Y: 56 - p5 * 46,
+          p3Col: "#15803d", p3Lbl: "Guarded", p4Col: "#15803d", p4Lbl: "Attempt #1 Intact",
+          flowCls: "green", flowText: "RESULT: 2 deliveries / 1 saved order · Queue empty!",
+          deliv: 2, writes: 1, charges: 1,
+          caption: '<span class="cap-green">2 DELIVERIES</span><br>1 SAVED ORDER'
+        };
+      }
+      const pulseCard = Math.floor((t - 37.80) / 0.85) % 2 === 0;
+      return {
+        t, guard: true, kpiGreen: true,
+        vis: { client: "focus", p1: "dim", sqs: "dim", p2: "dim", worker: "dim", p3: "dim", ddb: "focus" },
+        hi: pulseCard ? { cardClient: "active-amber", cardDdb: "active-green" } : { cardClient: "active-red", cardDdb: "active-green" },
+        title: "Try It in Pinned Comment", chip: pulseCard ? "CARD FIRST?" : "NEXT EPISODE", chipCls: "warn",
+        tagClient: "CARD FIRST?", tagClientCls: pulseCard ? "warn" : "err", payBtn: "Paid ✓ (1x)", payCls: "done",
+        tagSqs: "DRAINED", tagSqsCls: "ok",
+        sqsEmpty: true, sqsId: "Queue Empty", sqsRh: "Deleted rh-B ✓",
+        visPct: 0, visTxt: "0s",
+        tagWorker: "CLEAN", tagWorkerCls: "ok",
+        putCls: "ok", putVal: "Idempotent ✓", delCls: "ok", delVal: "Deleted rh-B ✓",
+        ddbRowCls: "ddb-row-ok", ddbPk: '"1042"', ddbAtt: "1 (SAFE)", ddbState: "Protected ✓",
+        p1Show: false, p1Lbl: "Order #1042 -> SQS",
+        p2Col: "#94a3b8", p2Lbl: "Queue Drained",
+        p5Col: "#15803d", p5Lbl: "rh-B Deleted ✓",
+        p3Col: "#15803d", p3Lbl: "Guarded", p4Col: "#15803d", p4Lbl: "Protected ✓",
+        flowCls: pulseCard ? "amber" : "green", flowText: "Break this simulator yourself -> Pinned Comment link!",
+        deliv: 2, writes: 1, charges: 1,
+        caption: 'WHAT IF CARD<br><span class="cap-amber">CHARGED FIRST?</span>'
+      };
+    }
+
+    window.setStoryTime = (t) => applyState(storyStateAt(Number(t)));
+
+    function stopTimer() { if (timer) { clearInterval(timer); timer = null; } }
+    function updateGuardBtn(on) {
+      guardEnabled = on;
+      const b = el("btnGuard");
+      b.className = on ? "shield-on" : "shield-off";
+      b.textContent = on ? "🛡️ Condition Guard: ON" : "⚠️ Condition Guard: OFF";
+    }
+
+    function playRange(startS, endS) {
+      stopTimer();
+      let t = startS;
+      applyState(storyStateAt(t));
+      timer = setInterval(() => {
+        t += 0.1;
+        if (t >= endS) { applyState(storyStateAt(endS)); stopTimer(); return; }
+        applyState(storyStateAt(t));
+      }, 100);
+    }
+
+    el("btnStory").addEventListener("click", () => playRange(0, 42.7));
+    el("btnStep").addEventListener("click", () => {
+      if (!guardEnabled) playRange(16.5, 22.0);
+      else playRange(0, 38.0);
+    });
+    el("btnGuard").addEventListener("click", () => {
+      updateGuardBtn(!guardEnabled);
+      applyState(storyStateAt(guardEnabled ? 27.0 : 19.5));
+    });
+    el("btnReset").addEventListener("click", () => {
+      stopTimer();
+      updateGuardBtn(true);
+      applyState(storyStateAt(0));
+    });
+
+    window.setStoryTime(Number(params.get("t") || 0));
+  </script>
+</body>
+</html>
